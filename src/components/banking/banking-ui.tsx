@@ -1,0 +1,6 @@
+import { ArrowUpRight, ArrowDownLeft, MoreHorizontal } from 'lucide-react';
+export function Metric({label,value,detail,positive}:{label:string;value:string;detail:string;positive?:boolean}){return <article className="portal-card metric-card"><small>{label}</small><strong>{value}</strong><span className={positive?'metric-positive':''}>{detail}</span></article>}
+export function DataTable({headers,rows}:{headers:string[];rows:string[][]}){return <div className="portal-table-wrap"><table className="portal-table"><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table></div>}
+export function ActivityIcon({type}:{type:'in'|'out'}){return <span className={`activity-icon ${type}`} aria-hidden>{type==='in'?<ArrowDownLeft size={17}/>:<ArrowUpRight size={17}/>}</span>}
+export function Status({value}:{value:string}){return <span className={`status-pill ${value.toLowerCase().replaceAll(' ','-')}`}>{value}</span>}
+export function CardTitle({title,subtitle,action}:{title:string;subtitle?:string;action?:string}){return <div className="portal-card-heading"><div><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>{action&&<a href="#">{action} <MoreHorizontal size={16}/></a>}</div>}

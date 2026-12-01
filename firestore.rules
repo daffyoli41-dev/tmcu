@@ -1,0 +1,189 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(uid) { return request.auth != null && request.auth.uid == uid; }
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'AFmHujxIz2Oa3HMMfb2jaEP3KIm2';
+    }
+    match /users/{uid} {
+      allow read: if signedInAs(uid) || isAdmin();
+      allow create: if signedInAs(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if signedInAs(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName','phoneNumber','dateOfBirth','gender','addressLine1','addressLine2',
+          'city','state','country','postalCode','email','updatedAt','accountIds','cardIds',
+          'profilePictureUrl'
+        ])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['accountIds'])
+          || request.resource.data.accountIds is list)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cardIds'])
+          || request.resource.data.cardIds is list)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['profilePictureUrl'])
+          || (request.resource.data.profilePictureUrl is string
+            && request.resource.data.profilePictureUrl.size() <= 500));
+      allow delete: if false;
+    }
+    match /accounts/{accountId} {
+      allow read: if signedInAs(resource.data.ownerId) || isAdmin();
+      allow create: if signedInAs(request.resource.data.ownerId)
+        && request.resource.data.keys().hasAll([
+          'ownerId','name','accountType','accountNumber','balance','currency','status','createdAt'
+        ])
+        && request.resource.data.accountNumber == accountId
+        && request.resource.data.accountType in ['checking','everyday','savings']
+        && request.resource.data.balance == 0
+        && request.resource.data.currency == 'USD'
+        && request.resource.data.status == 'Active';
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasAll(['balance','updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','updatedAt'])
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0
+        && request.resource.data.balance <= 1000000000
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /transactions/{transactionId} {
+      allow read: if signedInAs(resource.data.ownerId) || isAdmin();
+      allow create: if (
+          signedInAs(request.resource.data.ownerId)
+          && request.resource.data.keys().hasAll([
+            'ownerId','accountId','type','description','amount','currency','reference','status','createdAt'
+          ])
+          && request.resource.data.type == 'account_opened'
+          && request.resource.data.amount == 0
+          && request.resource.data.currency == 'USD'
+          && request.resource.data.status == 'Completed'
+          && request.resource.data.reference == transactionId
+          && getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.ownerId == request.auth.uid
+        ) || (
+          isAdmin()
+          && request.resource.data.keys().hasAll([
+            'ownerId','accountId','type','description','amount','currency','reference','status','createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'ownerId','accountId','type','description','amount','currency','reference','status','createdAt'
+          ])
+          && request.resource.data.type in ['credit','debit']
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.description is string
+          && request.resource.data.status == 'Completed'
+          && request.resource.data.ownerId
+            == getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.ownerId
+          && request.resource.data.currency
+            == getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.currency
+        );
+      allow update, delete: if false;
+    }
+    match /cards/{cardId} {
+      allow read: if signedInAs(resource.data.ownerId) || isAdmin();
+      allow create: if signedInAs(request.resource.data.ownerId)
+        && request.resource.data.keys().hasAll([
+          'ownerId','accountId','cardholderName','cardType','last4','status','createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerId','accountId','cardholderName','cardType','last4','status','createdAt'
+        ])
+        && request.resource.data.cardType == 'debit'
+        && request.resource.data.status == 'Active'
+        && request.resource.data.cardholderName
+          == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName
+        && getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.ownerId == request.auth.uid;
+      allow update: if signedInAs(resource.data.ownerId)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && (
+          (resource.data.status == 'Active' && request.resource.data.status in ['Frozen','Reported lost','Replaced'])
+          || (resource.data.status == 'Frozen' && request.resource.data.status in ['Active','Reported lost','Replaced'])
+          || (resource.data.status == 'Reported lost' && request.resource.data.status == 'Replaced')
+        );
+      allow delete: if false;
+    }
+    match /cardActions/{actionId} {
+      allow read: if signedInAs(resource.data.ownerId);
+      allow create: if signedInAs(request.resource.data.ownerId)
+        && request.resource.data.keys().hasAll(['ownerId','cardId','action','createdAt'])
+        && request.resource.data.keys().hasOnly(['ownerId','cardId','action','newCardId','createdAt'])
+        && request.resource.data.createdAt == request.time
+        && (
+          (request.resource.data.action == 'issued'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.status == 'Active'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.createdAt == request.time)
+          || (request.resource.data.action == 'freeze'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.status == 'Frozen'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.updatedAt == request.time)
+          || (request.resource.data.action == 'unfreeze'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.status == 'Active'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.updatedAt == request.time)
+          || (request.resource.data.action == 'report_lost'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.status == 'Reported lost'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.updatedAt == request.time)
+          || (request.resource.data.action == 'replace'
+            && request.resource.data.newCardId is string
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.status == 'Replaced'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.newCardId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.cardId)).data.updatedAt == request.time
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.newCardId)).data.status == 'Active'
+            && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.newCardId)).data.createdAt == request.time)
+        );
+      allow update, delete: if false;
+    }
+    match /beneficiaries/{beneficiaryId} { allow read: if request.auth != null && resource.data.ownerId == request.auth.uid; allow write: if false; }
+    match /transfers/{transferId} { allow read: if request.auth != null && resource.data.ownerId == request.auth.uid; allow write: if false; }
+    match /notifications/{notificationId} { allow read: if request.auth != null && resource.data.ownerId == request.auth.uid; allow write: if false; }
+    match /adminAuditLogs/{auditId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'adminUid','action','userUid','accountId','previousBalance','newBalance','reason','createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'adminUid','action','userUid','accountId','previousBalance','newBalance','reason','createdAt'
+        ])
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.action == 'balance_updated'
+        && request.resource.data.userUid is string
+        && request.resource.data.accountId is string
+        && request.resource.data.previousBalance is number
+        && request.resource.data.newBalance is number
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 3
+        && request.resource.data.reason.size() <= 500
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.ownerId == request.resource.data.userUid
+        && getAfter(/databases/$(database)/documents/accounts/$(request.resource.data.accountId)).data.balance == request.resource.data.newBalance;
+      allow update, delete: if false;
+    }
+    match /adminImports/{importId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'adminUid','transactionCount','transactionIds','balanceChanges','createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'adminUid','transactionCount','transactionIds','balanceChanges','createdAt'
+        ])
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.transactionCount is int
+        && request.resource.data.transactionCount >= 1
+        && request.resource.data.transactionCount <= 200
+        && request.resource.data.transactionIds is list
+        && request.resource.data.transactionIds.size() == request.resource.data.transactionCount
+        && request.resource.data.balanceChanges is list
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
